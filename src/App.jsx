@@ -1517,7 +1517,11 @@ const WorkoutPlayer = ({ workout, onFinish, clientId, sessionLogs = [], coachFor
   const [intervalPhase, setIntervalPhase] = useState("work");
   const [savingFinal, setSavingFinal] = useState(false);
   const [saveError, setSaveError] = useState("");
+  // Retour sur une série déjà validée pour la corriger : position où reprendre après la correction
+  const [editBack, setEditBack] = useState(draft?.editBack ?? null);
   const timerRef = useRef(null);
+  const timerEndRef = useRef(null);
+  const timerDeadlineRef = useRef(0);
 
   const currentBlock = blocks[blockIdx];
   const allExercises = blocks.flatMap(b => b.type === "circuit" ? b.exercises.map(e => ({ ...e, sets: b.rounds })) : (b.type === "warmup" ? b.exercises : [b]));
@@ -1540,24 +1544,33 @@ const WorkoutPlayer = ({ workout, onFinish, clientId, sessionLogs = [], coachFor
   const firstBlockRun = useRef(true);
   useEffect(() => {
     if (firstBlockRun.current) { firstBlockRun.current = false; return; }
-    setSimpleSets(0); setLoggingSet(false); setLoggingCircuitSet(false); setCurrentRound(1); setCircuitExIdx(0); setIntervalPhase("work");
+    setSimpleSets(0); setLoggingSet(false); setLoggingCircuitSet(false); setCurrentRound(1); setCircuitExIdx(0); setIntervalPhase("work"); setEditBack(null);
   }, [blockIdx]);
   useEffect(() => {
-    try { window.localStorage.setItem(draftKey, JSON.stringify({ blockIdx, exLogs, globalNote, simpleSets, currentRound, circuitExIdx, done, startedAt, savedAt: Date.now() })); } catch {}
-  }, [draftKey, blockIdx, exLogs, globalNote, simpleSets, currentRound, circuitExIdx, done, startedAt]);
+    try { window.localStorage.setItem(draftKey, JSON.stringify({ blockIdx, exLogs, globalNote, simpleSets, currentRound, circuitExIdx, editBack, done, startedAt, savedAt: Date.now() })); } catch {}
+  }, [draftKey, blockIdx, exLogs, globalNote, simpleSets, currentRound, circuitExIdx, editBack, done, startedAt]);
   const clearDraft = () => { try { window.localStorage.removeItem(draftKey); } catch {} };
-  const restartFromScratch = () => { clearDraft(); setBlockIdx(0); setExLogs({}); setGlobalNote(""); setSimpleSets(0); setCurrentRound(1); setCircuitExIdx(0); setDone(false); setResumed(false); };
+  const restartFromScratch = () => { clearDraft(); setBlockIdx(0); setExLogs({}); setGlobalNote(""); setSimpleSets(0); setCurrentRound(1); setCircuitExIdx(0); setEditBack(null); setDone(false); setResumed(false); };
   const hasAnyPerf = Object.values(exLogs).some(l => (l?.sets || []).some(x => x && !x.prefill && (x.weight || x.reps)) || l?.comment);
 
+  // Chrono basé sur une heure de fin (et non un décompte seconde par seconde) : il reste juste
+  // si le téléphone se met en veille, et la suite (onEnd) est appelée une seule fois, hors
+  // de tout setState (un effet de bord dans un updater peut être rejoué par React).
   const startTimer = (secs, label, onEnd) => {
     clearInterval(timerRef.current);
+    timerEndRef.current = onEnd;
+    timerDeadlineRef.current = Date.now() + secs * 1000;
     setResting(true); setRestTime(secs); setRestTotal(secs); setRestLabel(label);
     timerRef.current = setInterval(() => {
-      setRestTime(t => { if (t <= 1) { clearInterval(timerRef.current); setResting(false); onEnd(); return 0; } return t - 1; });
-    }, 1000);
+      const left = Math.max(0, Math.ceil((timerDeadlineRef.current - Date.now()) / 1000));
+      setRestTime(left);
+      if (left <= 0) finishTimer();
+    }, 250);
   };
-  const skipTimer = () => { clearInterval(timerRef.current); setResting(false); };
-  const addRestTime = (n) => { setRestTime(t => t + n); setRestTotal(t => t + n); };
+  const skipTimer = () => { clearInterval(timerRef.current); timerEndRef.current = null; setResting(false); };
+  // Termine le chrono tout de suite et enchaîne sur la suite, comme s'il était arrivé à zéro
+  const finishTimer = () => { const onEnd = timerEndRef.current; skipTimer(); if (onEnd) onEnd(); };
+  const addRestTime = (n) => { timerDeadlineRef.current += n * 1000; setRestTime(t => t + n); setRestTotal(t => t + n); };
   const goNextBlock = () => { const next = blockIdx + 1; if (next < blocks.length) { setBlockIdx(next); } else { setDone(true); } };
   const completeSimpleSet = () => {
     setLoggingSet(true);
@@ -1578,33 +1591,61 @@ const WorkoutPlayer = ({ workout, onFinish, clientId, sessionLogs = [], coachFor
   const confirmSetLog = () => {
     markDone(currentBlock, simpleSets, getExpectedSets(currentBlock));
     setLoggingSet(false);
+    if (editBack != null) { setSimpleSets(editBack); setEditBack(null); return; }
     const nd = simpleSets + 1; setSimpleSets(nd);
     if (nd < currentBlock.sets) startTimer(currentBlock.rest || 60, "REPOS", () => {});
     else goNextBlock();
   };
   const circuitEx = currentBlock?.type === "circuit" ? currentBlock.exercises[circuitExIdx] : null;
+  // Position dans le bloc : numéro de série (exercice simple) ou tour × exercice (circuit)
+  const circuitLen = currentBlock?.type === "circuit" ? currentBlock.exercises.length : 1;
+  const blockPos = currentBlock?.type === "circuit" ? (currentRound - 1) * circuitLen + circuitExIdx : simpleSets;
+  const goToPos = (pos, editing = false) => {
+    if (currentBlock?.type === "circuit") { setCurrentRound(Math.floor(pos / circuitLen) + 1); setCircuitExIdx(pos % circuitLen); setLoggingCircuitSet(editing); }
+    else { setSimpleSets(pos); setLoggingSet(editing); }
+  };
+  // Revient sur la série précédente pour corriger charge ou reps ; la validation ramène où on en était
+  const goBackSet = () => {
+    if (blockPos <= 0) return;
+    skipTimer();
+    setEditBack(b => b ?? blockPos);
+    goToPos(blockPos - 1, true);
+    window.scrollTo(0, 0);
+  };
   const confirmCircuitLog = () => {
     markDone(circuitEx, currentRound - 1, currentBlock.rounds);
     setLoggingCircuitSet(false);
+    if (editBack != null) { goToPos(editBack); setEditBack(null); return; }
     advanceCircuit();
   };
-  const advanceCircuit = () => {
+  // Passe à l'exercice suivant du circuit (ou au tour suivant, ou au bloc suivant).
+  // auto = on vient de la fin d'un chrono en mode « enchaîné au chrono » : on relance
+  // directement le travail de l'exercice suivant, sans attendre un clic.
+  // Un repos entre tours à 0 veut dire « pas de repos » (et non 2 min par défaut).
+  const advanceCircuit = (auto = false) => {
     setIntervalPhase("work");
-    const nextEx = circuitExIdx + 1;
-    if (nextEx < currentBlock.exercises.length) { setCircuitExIdx(nextEx); }
-    else {
-      const nextRound = currentRound + 1;
-      if (nextRound <= currentBlock.rounds) { setCurrentRound(nextRound); setCircuitExIdx(0); startTimer(currentBlock.rest_between_rounds || 120, "REPOS ENTRE TOURS", () => {}); }
-      else { goNextBlock(); }
-    }
+    const len = currentBlock.exercises.length;
+    const endOfRound = circuitExIdx + 1 >= len;
+    const nextRound = endOfRound ? currentRound + 1 : currentRound;
+    const nextIdx = endOfRound ? 0 : circuitExIdx + 1;
+    if (nextRound > currentBlock.rounds) { goNextBlock(); return; }
+    setCurrentRound(nextRound); setCircuitExIdx(nextIdx);
+    const between = endOfRound ? (currentBlock.rest_between_rounds ?? 120) : 0;
+    const chain = auto && currentBlock.interval_mode ? () => runInterval(currentBlock.exercises[nextIdx]) : () => {};
+    if (between > 0) startTimer(between, "REPOS ENTRE TOURS", chain); else chain();
   };
-  const startIntervalWork = () => {
+  // Les callbacks de chrono s'exécutent plus tard : ils passent par une ref pour lire l'état à jour
+  const advanceRef = useRef(advanceCircuit);
+  advanceRef.current = advanceCircuit;
+  const runInterval = (ex) => {
     setIntervalPhase("work");
-    startTimer(circuitEx.work_time || 30, "⚡ TRAVAIL", () => {
-      setIntervalPhase("rest");
-      startTimer(circuitEx.rest_time || 30, "😴 REPOS", () => { advanceCircuit(); });
+    startTimer(ex.work_time || 30, "⚡ TRAVAIL", () => {
+      const rest = ex.rest_time ?? 30;
+      if (rest > 0) { setIntervalPhase("rest"); startTimer(rest, "😴 REPOS", () => advanceRef.current(true)); }
+      else advanceRef.current(true);
     });
   };
+  const startIntervalWork = () => runInterval(circuitEx);
   const setExComment = (exId, value) => {
     setExLogs(prev => ({ ...prev, [exId]: { ...prev[exId], comment: value } }));
   };
@@ -1862,7 +1903,10 @@ const WorkoutPlayer = ({ workout, onFinish, clientId, sessionLogs = [], coachFor
         <div style={{ ...pad, display: "flex", flexDirection: "column", gap: 14 }}>
           {!isWork && lastDone && !(isCircuit && currentBlock.interval_mode) && (
             <Card>
-              <div style={{ fontSize: 16 }}>Série {lastDone.idx + 1} validée · <b style={{ color: C.green, fontVariantNumeric: "tabular-nums" }}>{[fmtWeight(lastDone.weight), lastDone.reps && `${lastDone.reps} reps`].filter(Boolean).join(" × ") || "faite"}</b></div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
+                <div style={{ fontSize: 16 }}>Série {lastDone.idx + 1} validée · <b style={{ color: C.green, fontVariantNumeric: "tabular-nums" }}>{[fmtWeight(lastDone.weight), lastDone.reps && `${lastDone.reps} reps`].filter(Boolean).join(" × ") || "faite"}</b></div>
+                {blockPos > 0 && <button onClick={goBackSet} style={{ background: "none", border: "none", padding: "4px 0", color: C.cherry, fontWeight: 650, fontSize: 14, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>Modifier</button>}
+              </div>
               {lastDone.diff != null && lastDone.diff !== 0 && <div style={{ fontSize: 14, color: C.textMuted }}>{lastDone.diff > 0 ? "+" : ""}{String(lastDone.diff).replace(".", ",")} kg par rapport à la dernière fois</div>}
             </Card>
           )}
@@ -1876,14 +1920,21 @@ const WorkoutPlayer = ({ workout, onFinish, clientId, sessionLogs = [], coachFor
           {!isWork && nextEx && (
             <Card>
               <Eyebrow>Ensuite</Eyebrow>
-              <div style={{ fontSize: 17, fontWeight: 650 }}>{isCircuit ? `${nextEx.name} · tour ${currentRound}` : `Série ${simpleSets + 1} · ${exercisePrescription(nextEx)}`}</div>
+              <div style={{ fontSize: 17, fontWeight: 650 }}>{isCircuit && currentBlock.interval_mode && restLabel.includes("😴")
+                // Récup d'un circuit enchaîné : la position n'avance qu'à la fin du chrono, on annonce donc la suivante
+                ? (circuitExIdx + 1 < currentBlock.exercises.length ? `${currentBlock.exercises[circuitExIdx + 1].name} · tour ${currentRound}`
+                  : currentRound < currentBlock.rounds ? `${currentBlock.exercises[0].name} · tour ${currentRound + 1} sur ${currentBlock.rounds}`
+                  : "Fin du circuit")
+                : isCircuit ? `${nextEx.name} · tour ${currentRound}` : `Série ${simpleSets + 1} · ${exercisePrescription(nextEx)}`}</div>
               {nextLastSet && <div style={{ fontSize: 14, color: C.pink }}>La dernière fois : {formatPerfSets([nextLastSet])}</div>}
             </Card>
           )}
         </div>
         {foot(<>
-          {!isWork && <Btn variant="secondary" onClick={() => addRestTime(15)} style={{ flex: 1 }}>+ 15 s</Btn>}
-          <Btn variant={isWork ? "primary" : "secondary"} onClick={skipTimer} style={{ flex: 1 }}>{isWork ? "Arrêter le chrono" : "Passer"}</Btn>
+          {isCircuit && currentBlock.interval_mode ? <Btn variant="secondary" onClick={() => { skipTimer(); goNextBlock(); }} style={{ flex: 1 }}>Arrêter le circuit</Btn>
+            : isWork ? <Btn variant="secondary" onClick={skipTimer} style={{ flex: 1 }}>Annuler</Btn>
+            : <Btn variant="secondary" onClick={() => addRestTime(15)} style={{ flex: 1 }}>+ 15 s</Btn>}
+          <Btn variant={isWork ? "primary" : "secondary"} onClick={finishTimer} style={{ flex: 1 }}>{isWork ? "Terminer · suite" : "Passer"}</Btn>
         </>)}
       </div>
     );
@@ -1932,8 +1983,9 @@ const WorkoutPlayer = ({ workout, onFinish, clientId, sessionLogs = [], coachFor
           <h1 style={{ fontFamily: F.serif, fontWeight: 400, fontSize: 28, lineHeight: 1.15, color: C.heading, margin: "0 0 6px" }}>{ex.name}</h1>
           {!interval && (
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <Eyebrow style={{ marginRight: 6 }}>{isCircuit ? `Tour ${currentRound} sur ${totalSets}` : `Série ${simpleSets + 1} sur ${totalSets}`}</Eyebrow>
+              <Eyebrow style={{ marginRight: 6 }}>{isCircuit ? `Tour ${currentRound} sur ${totalSets}` : `Série ${simpleSets + 1} sur ${totalSets}`}{editBack != null ? " · correction" : ""}</Eyebrow>
               {Array.from({ length: totalSets || 1 }, (_, i) => <i key={i} style={{ width: 24, height: 6, borderRadius: 3, background: i < activeIdx ? C.cherry : i === activeIdx ? C.pink : C.track }} />)}
+              {blockPos > 0 && <button onClick={goBackSet} style={{ marginLeft: "auto", background: "none", border: "none", padding: "4px 0", color: C.cherry, fontWeight: 650, fontSize: 14, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>‹ {isCircuit ? "Précédent" : "Série précédente"}</button>}
             </div>
           )}
         </div>
@@ -1996,9 +2048,9 @@ const WorkoutPlayer = ({ workout, onFinish, clientId, sessionLogs = [], coachFor
         )}
       </div>
       {foot(
-        interval ? <Btn onClick={startIntervalWork} style={{ flex: 1 }}>Démarrer ({ex.work_time || 30} s)</Btn>
-        : timeMode && !logging ? <Btn onClick={() => startTimer(ex.duration || 30, "⚡ TRAVAIL", isCircuit ? () => setLoggingCircuitSet(true) : completeSimpleSet)} style={{ flex: 1 }}>Lancer le chrono ({ex.duration || 30} s)</Btn>
-        : <Btn onClick={validate} style={{ flex: 1 }}>{isCircuit ? (circuitExIdx + 1 < currentBlock.exercises.length ? "Valider · exercice suivant" : currentRound < currentBlock.rounds ? "Valider · fin du tour" : "Valider · fin du circuit") : `Valider la série ${simpleSets + 1}`}</Btn>
+        interval ? <><Btn variant="secondary" onClick={goNextBlock} style={{ flex: "0 0 auto" }}>Passer le circuit</Btn><Btn onClick={startIntervalWork} style={{ flex: 1 }}>{circuitExIdx === 0 && currentRound === 1 ? "Démarrer" : "Reprendre"} ({ex.work_time || 30} s)</Btn></>
+        : timeMode && !logging ? <><Btn variant="secondary" onClick={isCircuit ? () => setLoggingCircuitSet(true) : completeSimpleSet} style={{ flex: "0 0 auto" }}>Passer</Btn><Btn onClick={() => startTimer(ex.duration || 30, "⚡ TRAVAIL", isCircuit ? () => setLoggingCircuitSet(true) : completeSimpleSet)} style={{ flex: 1 }}>Lancer le chrono ({ex.duration || 30} s)</Btn></>
+        : <Btn onClick={validate} style={{ flex: 1 }}>{editBack != null ? "Enregistrer la correction" : isCircuit ? (circuitExIdx + 1 < currentBlock.exercises.length ? "Valider · exercice suivant" : currentRound < currentBlock.rounds ? "Valider · fin du tour" : "Valider · fin du circuit") : `Valider la série ${simpleSets + 1}`}</Btn>
       )}
     </div>
   );
