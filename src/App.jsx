@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { importProgram } from "../scripts/lib/importProgram.mjs";
 import { makeSupabaseDb } from "../scripts/lib/db-supabase.mjs";
 import { C, F, BRAND_NAME } from "./theme.js";
+import { DemandesPage, useDemandesCount } from "./Demandes.jsx";
 import { usePrefersReducedMotion, Logo, Card, Btn, inputSt, Inp, TA, Avatar, Badge, SectionTitle, PremiumHero, Tab, ALPHABET, AlphaIndex, Spinner, localDay, Icon, useIsWide, UnderlineTabs, Segmented, Eyebrow, DayPicker, NumField } from "./ui.jsx";
 
 const SUPABASE_URL = "https://wetjzebxuyefzvulujxl.supabase.co";
@@ -4022,6 +4023,8 @@ const CoachApp = ({ user, onLogout }) => {
       const { payments: allPayments, loadingPayments, addPaymentRecord } = usePayments();
   const [selected, setSelected] = useState(null);
   const [mainTab, setMainTab] = useState("dashboard");
+  // Questionnaires du site à rappeler : pastille du menu « Demandes »
+  const [demandesCount, setDemandesCount] = useDemandesCount(supabase);
   const [clientTab, setClientTab] = useState("journal");
   const [editingWorkout, setEditingWorkout] = useState(null);
   const [buildingWorkout, setBuildingWorkout] = useState(false);
@@ -4283,7 +4286,7 @@ const CoachApp = ({ user, onLogout }) => {
     </div>
   );
 
-  const NAV_ITEMS = [["dashboard", "home", "Aujourd'hui"], ["clients", "users", "Clientes"], ["workouts", "dumbbell", "Séances"], ["comptabilite", "wallet", "Paiements"], ["admin", "key", "Accès"]];
+  const NAV_ITEMS = [["dashboard", "home", "Aujourd'hui"], ["clients", "users", "Clientes"], ["demandes", "message", "Demandes"], ["workouts", "dumbbell", "Séances"], ["comptabilite", "wallet", "Paiements"], ["admin", "key", "Accès"]];
   const activeClientCount = clients.filter(c => !c.is_paused && !c.contract_ended).length;
   const goTab = (k) => { setMainTab(k); window.scrollTo(0, 0); };
   const openClient = (id, tab = "journal") => { setSelected(id); setClientTab(tab); setMainTab("clients"); window.scrollTo(0, 0); };
@@ -4300,6 +4303,7 @@ const CoachApp = ({ user, onLogout }) => {
               <Icon name={icon} />
               <span style={{ flex: 1 }}>{label}</span>
               {k === "clients" && <span style={{ fontSize: 12, color: C.textMuted, background: C.card, borderRadius: 6, padding: "1px 7px" }}>{activeClientCount}</span>}
+              {k === "demandes" && demandesCount > 0 && <span style={{ fontSize: 12, color: C.brandCream, background: C.cherry, borderRadius: 6, padding: "1px 7px", fontWeight: 700 }}>{demandesCount}</span>}
             </button>
           ))}
           <div style={{ marginTop: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
@@ -4317,7 +4321,10 @@ const CoachApp = ({ user, onLogout }) => {
         <nav style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 50, background: C.card, borderTop: `1px solid ${C.border}`, display: "grid", gridTemplateColumns: `repeat(${NAV_ITEMS.length}, 1fr)`, padding: "8px 4px calc(10px + env(safe-area-inset-bottom, 0px))" }}>
           {NAV_ITEMS.map(([k, icon, label]) => (
             <button key={k} onClick={() => goTab(k)} style={{ background: "none", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, color: mainTab === k ? C.cherry : C.textMuted, fontWeight: mainTab === k ? 650 : 500, fontSize: 11, cursor: "pointer", fontFamily: "inherit", padding: "4px 0" }}>
-              <Icon name={icon} size={22} />{label}
+              <span style={{ position: "relative", display: "inline-flex" }}>
+                <Icon name={icon} size={22} />
+                {k === "demandes" && demandesCount > 0 && <span style={{ position: "absolute", top: -4, right: -9, minWidth: 16, height: 16, borderRadius: 8, background: C.cherry, color: C.brandCream, fontSize: 10, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 4px" }}>{demandesCount}</span>}
+              </span>{label}
             </button>
           ))}
         </nav>
@@ -4414,6 +4421,7 @@ const CoachApp = ({ user, onLogout }) => {
             );
           })()}
 
+          {mainTab === "demandes" && <DemandesPage supabase={supabase} onCountChange={setDemandesCount} />}
           {mainTab === "workouts" && (
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
