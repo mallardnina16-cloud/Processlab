@@ -177,6 +177,7 @@ const ICON_PATHS = {
   chart: "M4 19l5-6 4 3 7-9",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4 4-6 8-6s7 2 8 6",
   check: "M5 12l5 5 9-10",
+  calendar: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5",
 };
 export const Icon = ({ name, size = 20, color = "currentColor", strokeWidth = 1.6 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -235,9 +236,10 @@ export const Eyebrow = ({ children, style = {} }) => (
 // 1 h en France, ce serait encore la veille).
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-// Choix du jour « ‹ Aujourd'hui · mer. 22 oct. › » : on remonte jusqu'à `maxBack` jours en arrière.
-// `done(dateStr)` permet d'afficher une coche quand le jour est déjà rempli.
-export const DayPicker = ({ value, onChange, maxBack = 3, done }) => {
+// Choix du jour « ‹ Aujourd'hui · mer. 22 oct. › » : on remonte jusqu'à `maxBack` jours en arrière
+// (Infinity = sans limite). `done(dateStr)` permet d'afficher une coche quand le jour est déjà rempli.
+// `calendar` : toucher la date ouvre le calendrier du téléphone pour aller directement à un jour.
+export const DayPicker = ({ value, onChange, maxBack = 3, done, calendar = false }) => {
   const todayStr = localDay();
   const shift = (n) => { const d = new Date(value); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
   const back = Math.round((new Date(todayStr) - new Date(value)) / 86400000);
@@ -252,9 +254,16 @@ export const DayPicker = ({ value, onChange, maxBack = 3, done }) => {
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: C.card, border: `1px solid ${C.border}`, borderRadius: 14, marginBottom: 16 }}>
       {arrow(canPrev, -1, "Jour précédent")}
-      <div style={{ textAlign: "center", fontSize: 15 }}>
+      <div style={{ textAlign: "center", fontSize: 15, position: "relative" }}>
         <b style={{ fontWeight: 650 }}>{name ? `${name} · ` : ""}</b>{date}
+        {calendar && <span style={{ display: "inline-block", marginLeft: 6, verticalAlign: "-2px" }}><Icon name="calendar" size={14} color={C.cherry} /></span>}
         {done && done(value) && <span style={{ color: C.green, fontWeight: 650, marginLeft: 8 }}>✓ rempli</span>}
+        {calendar && (
+          <input type="date" aria-label="Choisir un jour" value={value} max={todayStr}
+            min={Number.isFinite(maxBack) ? (() => { const d = new Date(todayStr); d.setDate(d.getDate() - maxBack); return d.toISOString().slice(0, 10); })() : undefined}
+            onChange={e => e.target.value && e.target.value <= todayStr && onChange(e.target.value)}
+            style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer", border: "none" }} />
+        )}
       </div>
       {arrow(canNext, 1, "Jour suivant")}
     </div>

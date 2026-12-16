@@ -2804,7 +2804,7 @@ const MealLogForm = ({ meals = [], profile, clientId, getKcalTarget = () => null
         <h1 style={{ fontFamily: F.serif, fontWeight: 400, fontSize: 32, letterSpacing: "-0.6px", color: C.heading, margin: 0 }}>Mes repas</h1>
         {dayTarget && <Badge color={dayTarget.training ? C.pink : C.textMuted}>{dayTarget.training ? "Jour d'entraînement" : "Jour off"}</Badge>}
       </div>
-      <DayPicker value={selectedDate} onChange={setSelectedDate} maxBack={3} />
+      <DayPicker value={selectedDate} onChange={setSelectedDate} maxBack={Infinity} calendar />
 
       <Card style={{ marginBottom: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
